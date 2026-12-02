@@ -64,7 +64,9 @@ async function acquireConversation(expectedId, includeImages=true) {
    if(dilFallback){const cr=dil?.appData?.opGenui?.componentResults;if(cr&&typeof cr==='object')for(const v of Object.values(cr)){if(v?.componentName!=='AsyncImage'||!Array.isArray(v.state?.images))continue;for(const im of v.state.images){const urls=[...new Set([im?.content_url,im?.thumbnail_url,im?.original_content_url].map(imageUrl).filter(Boolean))];if(urls.length)dilImages.push({alt:typeof im.title==='string'?im.title.slice(0,160):'',query:typeof im.image_search_query==='string'?im.image_search_query:'',urls,used:false});}}}
    const groupRe=/[\uE200-\uE2FF]?image_group[\uE200-\uE2FF]?(\{[^\n]*?\})[\uE200-\uE2FF]?(?=\s|$)/g;
    const useDil=dilImages.length>0&&/image_group/.test(dilFallback);
-   const unescapeMd=t=>t.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g).map((c,i)=>i%2?c:c.replace(/\\([\\`*_{}\[\]()#+\-.!|:<>~])/g,'$1').replace(/&#124;/g,'|').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&')).join('');
+   // Undo markdown escapes that the fallback adds to plain text (\~ \. &#124;). Code fences and math
+   // (\[..\], \(..\), $$..$$) are left byte-for-byte: their backslashes are meaningful.
+   const unescapeMd=t=>t.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$)/g).map((c,i)=>i%2?c:c.replace(/(^[ \t]*(?:#{1,6} [^\n]*?|\d+))?\\([~.!|:<>+#-])/gm,(all,pre,ch)=>pre!==undefined&&/^[ \t]*\d+$/.test(pre)?all:(pre||'')+ch).replace(/&#124;/g,'|').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&')).join('');
    function dilSegments(t){
     const text=x=>{x=unescapeMd(x);if(x.trim())segments.push({text:x,fromFallback:true});};
     let pos=0;
@@ -82,10 +84,11 @@ async function acquireConversation(expectedId, includeImages=true) {
    if(Array.isArray(parts))for(const part of parts){
     if(part?.content_type==='image_asset_pointer'||part?.type==='image_asset_pointer'){
      if(publicMessage||['assistant','tool'].includes(role))addImage(part.asset_pointer||part.file_id||part.id||part.url,[part.url,part.download_url,...(Array.isArray(part.safe_urls)?part.safe_urls:[])]);
-    }else if(publicMessage&&typeof part==='string'){if(!useDil)textPart(part,partOffset);partOffset+=part.length+2;}
+    }else if(publicMessage&&typeof part==='string'){textPart(part,partOffset);partOffset+=part.length+2;}
     else if(publicMessage&&part&&typeof part.text==='string'&&part.content_type!=='thoughts'){textPart(part.text,partOffset);partOffset+=part.text.length+2;}
    }else if(publicMessage&&typeof content.text==='string')textPart(content.text);
-   if(useDil)dilSegments(dilFallback);
+   // Keep the original layout source too: the exporter prefers it (with rendered blocks) when the page shows the answer.
+   let sourceSegments=null;if(useDil){sourceSegments=segments.splice(0);dilSegments(dilFallback);}
    if(publicMessage)for(const attachment of Array.isArray(meta.attachments)?meta.attachments:[]){if(/^image\//i.test(attachment?.mime_type||attachment?.mimeType||'')||/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(attachment?.name||''))addImage(attachment.id||attachment.file_id||attachment.asset_pointer||attachment.url,[attachment.url,attachment.download_url]);}
    if(publicMessage&&includeImages)for(const ref of refImages)if(!positioned.has(ref)){
     // Do not append an unanchored image group to the end of the answer.
@@ -100,7 +103,7 @@ async function acquireConversation(expectedId, includeImages=true) {
    if(!text.trim()&&!assets.length&&!fallback){report.empty++;continue;}
    if(fallback)report.fallbackAvailable++;
    report.imageReferences+=assets.length+inlineAssets.length;
-   messages.push({id:m.id||node.id,role:publicMessage?role:'assistant',text,segments,assets,inlineAssets,...(fallback?{fallbackText:unescapeMd(fallback)}:{})});
+   messages.push({id:m.id||node.id,role:publicMessage?role:'assistant',text,segments,...(sourceSegments?{sourceSegments}:{}),assets,inlineAssets,...(fallback?{fallbackText:unescapeMd(fallback)}:{})});
   }
   if(!messages.length||!messages.some(m=>m.role==='user'))return null;
   const ids=new Set([...seen].flatMap(k=>[k,map[k]?.message?.id]).filter(Boolean));

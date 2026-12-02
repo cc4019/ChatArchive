@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatArchive \u2014 Export for ChatGPT",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Save your ChatGPT conversations as PDF, Markdown or HTML, locally and privately.",
   "permissions": [
     "activeTab",
