@@ -11,7 +11,7 @@
   $('file-warning').hidden=!result.omitted;
   if(result.mathStats?.detected){$('math-meta').hidden=false;$('math-meta').textContent=`Formulas rendered: ${result.mathStats.embedded} / ${result.mathStats.detected}`;}
   if(options.images&&result.imageStats){const {embedded,detected}=result.imageStats;const v=result.visualStats;$('asset-meta').textContent=`Images embedded: ${embedded} / ${detected} detected`+(v?.detected?` · Static visuals: ${v.embedded} / ${v.detected}`:''); if(embedded<detected){const causes=Object.entries(result.imageStats.failures||{}).map(([k,v])=>k+': '+v).join(', ');if(causes)$('asset-meta').textContent+=' · Recovery notes: '+causes;} $('asset-meta').hidden=false;}
-  lastReport={version:'3.3.0',messages:result.count,imageStats:result.imageStats,visualStats:result.visualStats,fidelity:result.fidelity,contentReport:result.contentReport,mathStats:result.mathStats,source:result.source,format:options.format};
+  lastReport={version:'3.4.0',messages:result.count,imageStats:result.imageStats,visualStats:result.visualStats,fidelity:result.fidelity,contentReport:result.contentReport,mathStats:result.mathStats,source:result.source,format:options.format};
   if(result.fidelity?.unavailableBlocks){$('asset-meta').hidden=false;$('asset-meta').textContent+=' · '+result.fidelity.unavailableBlocks+' rendered blocks unavailable.';}
   
   $('copy-report').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(lastReport,null,2));$('action-status').textContent='Export diagnostics copied. No chat text or URLs included.';}catch{$('action-status').textContent='Could not copy diagnostics.';}};
