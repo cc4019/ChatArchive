@@ -2,9 +2,15 @@
 
 Export your ChatGPT conversations to clean PDFs, with images and math. Runs locally, nothing gets uploaded.
 
-ChatArchive is a Chrome extension (Manifest V3, version 3.3.0). It saves the conversation you have open as a PDF, a standalone HTML file, or Markdown. Images, generated picture groups, charts, citations, LaTeX, and layout diagrams are included when the page can provide them. The file is built in your browser. There is no account, no tracking, and no conversion service.
+ChatArchive is a Chrome extension (Manifest V3, version 3.4.0). It saves the conversation you have open as a PDF, a standalone HTML file, or Markdown. Images, generated picture groups, charts, citations, LaTeX, and layout diagrams are included when the page can provide them. The file is built in your browser. There is no account, no tracking, and no conversion service.
 
 This guide matches the extension in this repository. The privacy policy is in [PRIVACY.md](PRIVACY.md).
+
+### 3.4.0
+
+Code blocks render like ChatGPT: gray rounded box, language header, syntax colours, wrapped lines, clean page splits; inline code pill
+
+### 3.3.0
 
 ## Features
 
