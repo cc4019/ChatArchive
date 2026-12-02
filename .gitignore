@@ -1,0 +1,11 @@
+# Dependencies
+node_modules/
+
+# OS files
+.DS_Store
+
+# Packaged build outputs
+*.zip
+*.crx
+dist/
+build/
