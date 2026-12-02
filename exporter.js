@@ -101,7 +101,7 @@ globalThis.chatArchiveExport = async function(options) {
   for(let i=0;i<roots.length;i++) for(const e of roots[i].querySelectorAll('*')) if(e.shadowRoot) roots.push(e.shadowRoot);
   const deepAll=selector=>roots.flatMap(r=>[...r.querySelectorAll(selector)]);
   const describe=e=>({tag:e.localName,attrs:[...e.attributes].map(a=>a.name),role:e.getAttribute('role'),testid:e.getAttribute('data-testid')?.replace(/[^a-zA-Z_-]/g,'#'),classes:[...e.classList].filter(x=>/^(markdown|prose|message|turn|conversation|chat|group|flex|overflow|whitespace)/i.test(x)).slice(0,8),paragraphs:counts.get(e)||0});
-  const structuralReport=()=>JSON.stringify({version:'3.1.0',routeKind:location.pathname.includes('/c/')?'conversation':'other',markerCounts:Object.fromEntries(['data-turn-key','data-turn-transcript','data-conversation-role','data-local-conversation-final-assistant','data-chatgpt-selection-message-id','data-message-author-role','data-content-search-unit-key'].map(a=>[a,document.querySelectorAll('['+a+']').length])),mainCount:mains.length,shadowRoots:roots.length-1,selected:describe(root),proseCount:prose.length,paths:prose.slice(0,12).map(e=>{const path=[];for(let n=e;n&&n!==document.body&&path.length<9;n=n.parentElement)path.push(describe(n));return path;}),candidates:ranked.slice(0,12).map(([e])=>describe(e))});
+  const structuralReport=()=>JSON.stringify({version:'3.2.0',routeKind:location.pathname.includes('/c/')?'conversation':'other',markerCounts:Object.fromEntries(['data-turn-key','data-turn-transcript','data-conversation-role','data-local-conversation-final-assistant','data-chatgpt-selection-message-id','data-message-author-role','data-content-search-unit-key'].map(a=>[a,document.querySelectorAll('['+a+']').length])),mainCount:mains.length,shadowRoots:roots.length-1,selected:describe(root),proseCount:prose.length,paths:prose.slice(0,12).map(e=>{const path=[];for(let n=e;n&&n!==document.body&&path.length<9;n=n.parentElement)path.push(describe(n));return path;}),candidates:ranked.slice(0,12).map(([e])=>describe(e))});
   if(options.format==='diagnostic')return {ok:true,diagnostic:structuralReport()};
   const roleOf=n=>{
    if(n===root && options.scope==='page')return 'page';
@@ -133,9 +133,12 @@ globalThis.chatArchiveExport = async function(options) {
   }
   const messageByNode=new WeakMap();
   const snap=options.snapshot;
-  if(options.scope!=='page' && snap?.id===location.pathname.match(/\/c\/([^/]+)/)?.[1] && Array.isArray(snap?.messages) && snap.messages.length && (options.scope==='all' || nodes.length<snap.messages.length || snap.messages.some(m=>!nodes.some(n=>roleOf(n)===m.role)))){
+  if(options.scope!=='page' && snap?.id===location.pathname.match(/\/c\/([^/]+)/)?.[1] && Array.isArray(snap?.messages) && snap.messages.length && (options.scope==='all' || nodes.length<snap.messages.length || snap.messages.some(m=>!nodes.some(n=>roleOf(n)===m.role)) || (options.images&&snap.messages.some(m=>m.assets?.length)))){
    stateUsed=true; omitted=omitted||!!snap.unsupported;
-   nodes=snap.messages.map(m=>{const el=document.createElement('div');el.setAttribute('data-message-author-role',m.role);el.dataset.archiveRaw=m.text;messageByNode.set(el,m);return el;});
+   // Partial scopes keep the contiguous range of server messages that are currently rendered on the page.
+   let list=snap.messages;
+   if(options.scope==='loaded'&&domById.size){const hit=list.map((m,i)=>domById.has(m.id)?i:-1).filter(i=>i>=0);if(hit.length)list=list.slice(Math.min(...hit),Math.max(...hit)+1);}
+   nodes=list.map(m=>{const el=document.createElement('div');el.setAttribute('data-message-author-role',m.role);el.dataset.archiveRaw=m.text;messageByNode.set(el,m);return el;});
   }
   if(options.scope==='all' && !stateUsed) throw Error('Full history unavailable. Choose Loaded messages only for a partial export.');
   const total=nodes.length;
@@ -234,6 +237,13 @@ globalThis.chatArchiveExport = async function(options) {
    const bodies=[...new Set(candidates.flatMap(el=>[el,...el.querySelectorAll('[data-response-body],[data-markdown-text-style],.markdown')]))].filter(el=>visible(el)&&coversPlainText(el,plain));
    return bodies.find(el=>el.querySelector('img,svg,canvas,.katex,.katex-display,mjx-container'))||null;
   }
+  // Find the top-level block of the rebuilt message that holds the first visible text after a DOM element.
+  function nextTextTarget(el,fragment){
+   const scope=el.closest('[data-response-body],[data-dil-response],[data-chatgpt-assistant-response]')||document.body;let anchor='';
+   const walker=document.createTreeWalker(scope,NodeFilter.SHOW_TEXT);
+   for(let t=walker.nextNode();t;t=walker.nextNode()){const pos=el.compareDocumentPosition(t);if(!(pos&Node.DOCUMENT_POSITION_FOLLOWING)||(pos&Node.DOCUMENT_POSITION_CONTAINED_BY))continue;if(t.parentElement?.closest('svg,button,script,style,canvas'))continue;const v=normalizedText(t.nodeValue);if(v.length>=12){anchor=v.slice(0,40);break;}}
+    return anchor?[...fragment.childNodes].find(n=>normalizedText(n.textContent).startsWith(anchor))||[...fragment.childNodes].find(n=>normalizedText(n.textContent).includes(anchor))||null:null;
+  }
   async function reconstruct(m){
    const out=document.createDocumentFragment();const candidates=domById.get(m.id)||[];
    let cleaned=(m.segments?.length?m.segments:[{text:m.text||''}]).map(seg=>typeof seg.text==='string'&&m.role==='assistant'?{...seg,...removeDisplaySource(seg.text)}:seg);
@@ -241,7 +251,7 @@ globalThis.chatArchiveExport = async function(options) {
    if(options.images&&!(m.assets||[]).length&&!m.inlineAssets?.length){const body=matchingBody(m,candidates,cleaned.map(x=>x.text||'').join('\n'));if(body){const rendered=await clean(body);if(rendered?.querySelector?.('img,[data-archive-math]')||rendered?.matches?.('img,[data-archive-math]')){fidelity.renderedMessages++;return rendered;}}}
    if(m.role==='assistant'&&m.fallbackText&&(blockCount||!cleaned.some(x=>x.text?.trim()))){const alternative=removeDisplaySource(m.fallbackText);if(alternative.text.trim()&&!alternative.blocks){const original=cleaned.map(x=>x.text||'').join('\n');const fallback=alternative.text;const anchors=original.split(/\r?\n/).filter(l=>!l.includes('[Rendered content unavailable')&&normalizedText(l).length>=12);const covered=anchors.filter(l=>normalizedText(fallback).includes(normalizedText(l))).length; if(!anchors.length||covered>=anchors.length*.7){cleaned=[{text:fallback,fromFallback:true},...cleaned.filter(x=>x.image!=null&&!(m.assets?.[x.image]?.file&&fallback.includes(m.assets[x.image].file)))];fidelity.fallbackMessages++;if(blockCount){fidelity.unavailableBlocks+=blockCount;omitted=true;}blockCount=0;} }}
    if(blockCount){fidelity.unavailableBlocks+=blockCount;omitted=true;}
-   const pictures=[...new Set(candidates.flatMap(el=>[...el.querySelectorAll('img')]))].filter(im=>!im.closest('nav,aside,footer,[aria-hidden="true"]')&&!/^(avatar|icon|profile picture|logo)$/i.test(im.alt||'')&&(!im.complete||im.naturalWidth>=32||im.getBoundingClientRect().width>=32));
+   const pictures=[...new Set(candidates.flatMap(el=>[...el.querySelectorAll('img')]))].filter(im=>!im.closest('nav,aside,footer,[aria-hidden="true"]')&&!/^(avatar|icon|profile picture|logo)$/i.test(im.alt||'')&&!/\/\/(?:www\.)?google\.com\/s2\/favicons|\/favicon\b/i.test(im.currentSrc||im.src||'')&&(!im.complete||im.naturalWidth>=32||im.getBoundingClientRect().width>=32));
    const used=new Set();const assets=m.assets||[];fidelity.domImageCandidates+=pictures.length;fidelity.structuredImageRefs+=assets.length;
    const inlineImages=new Map();
    if(options.images){for(const seg of cleaned){if(typeof seg.text!=='string')continue;let code=false;for(const line of seg.text.split(/\r?\n/)){if(/^\s*```/.test(line)){code=!code;continue;}if(code)continue;for(const hit of line.matchAll(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g)){const ref=hit[2];if(inlineImages.has(ref))continue;const original=m.inlineAssets?.find(a=>a.reference===ref);if(validData(original?.data)){inlineImages.set(ref,original.data);continue;}let im=null;try{const href=new URL(ref,location.href).href;im=pictures.find(x=>!used.has(x)&&[x.currentSrc,x.src].includes(href));}catch{}if(im){used.add(im);inlineImages.set(ref,await captureImage(im));}else inlineImages.set(ref,await fetchImage(ref));}}}}
@@ -253,13 +263,30 @@ globalThis.chatArchiveExport = async function(options) {
     if(match){used.add(match);if(!data)data=await captureImage(match);}
     if(pictures.length===assets.length&&!match){const im=pictures[seg.image];if(im&&!used.has(im)&&![im.currentSrc,im.src,im.getAttribute('data-file-id')].some(v=>normalizedId(v))){used.add(im);if(!data)data=await captureImage(im);}}
     if(!data&&asset.file)data=await fetchImage(location.origin+'/backend-api/estuary/content?id='+encodeURIComponent(asset.file));
-    if(data){imageStats.embedded++;out.append(makeImage(data,match?.alt));}else{failImage('structured image unavailable');out.append(missingImage());}
+    if(data){imageStats.embedded++;const pic=makeImage(data,match?.alt||asset.alt);if(asset.thumb){pic.dataset.archiveWidth='190';pic.style.maxWidth='190px';}out.append(pic);}else{failImage('structured image unavailable');out.append(missingImage());}
    }
    if(options.images){
     // If references are present, avoid appending duplicate DOM thumbnails of the same assets.
+    // Self-contained SVG pictures (generated charts) exist only in the rendered DOM. Place each one before the
+    // first paragraph that follows it on screen; if that text cannot be found, report it as unpositioned.
+    for(const im of pictures){
+     const src=im.currentSrc||im.src||'';if(used.has(im)||!/^data:image\/svg\+xml/i.test(src))continue;used.add(im);imageStats.detected++;
+     let data=null;try{const svgImg=new Image();svgImg.src=src;await svgImg.decode();const w=svgImg.naturalWidth||im.naturalWidth||200,h=svgImg.naturalHeight||im.naturalHeight||150,k=Math.min(4,1800/Math.max(w,h));const c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);const x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,c.width,c.height);x.drawImage(svgImg,0,0,c.width,c.height);data=reserve(c.toDataURL('image/png'));}catch{}
+     if(!data){failImage('DOM svg image unavailable');omitted=true;continue;}
+     const pic=makeImage(data,im.alt||'Chart');pic.dataset.archiveWidth='260';pic.style.maxWidth='260px';
+     const target=nextTextTarget(im,out);
+     if(target){out.insertBefore(pic,target);imageStats.embedded++;}
+     else{fidelity.unpositionedImages++;omitted=true;imageStats.embedded++;const label=document.createElement('p');label.className='note';label.textContent='Chart from this message (position not verified)';out.append(label,pic);}
+    }
     for(const im of pictures){if(used.has(im))continue;if(assets.length||m.inlineAssets?.length){fidelity.unpositionedImages++;omitted=true;continue;}imageStats.detected++;const data=await captureImage(im);if(data){imageStats.embedded++;const label=document.createElement('p');label.className='note';label.textContent='Image from this message (position not verified)';out.append(label,makeImage(data,im.alt));}else out.append(missingImage());}
     // Static visuals are supplementary; original text is never replaced by partial DOM content.
-    const visuals=[...new Set(candidates.flatMap(el=>[...el.querySelectorAll('svg,canvas')]))].filter(isStaticVisual);
+    // Interactive maps (WebGL) cannot be captured: say so where they appeared instead of leaving a silent gap.
+    for(const map of new Set(candidates.flatMap(el=>[...el.querySelectorAll('[data-testid="businesses-map-widget"],[data-testid="chatgpt-map-canvas"]')]))){
+     if(map.parentElement?.closest('[data-testid="businesses-map-widget"],[data-testid="chatgpt-map-canvas"]'))continue;
+     const note=document.createElement('p');note.className='note';note.textContent='[Interactive map not included in the export]';omitted=true;fidelity.interactiveOmitted=(fidelity.interactiveOmitted||0)+1;
+     const target=nextTextTarget(map,out);if(target)out.insertBefore(note,target);else out.append(note);
+    }
+    const visuals=[...new Set(candidates.flatMap(el=>[...el.querySelectorAll('svg,canvas')]))].filter(n=>isStaticVisual(n)&&!n.closest('[data-testid="businesses-map-widget"],[data-testid="chatgpt-map-canvas"]'));
     for(const visual of visuals){if(visuals.some(parent=>parent!==visual&&parent.contains(visual)))continue;visualStats.detected++;const data=await captureVisual(visual);if(data){visualStats.embedded++;const im=makeImage(data,'Static diagram or chart','visual');const markers=[...out.querySelectorAll('p')].filter(p=>p.textContent.trim()==='[Rendered content unavailable in offline export]');if(visuals.length===1&&markers.length===1){markers[0].replaceWith(im);fidelity.unavailableBlocks=Math.max(0,fidelity.unavailableBlocks-1);}else{if(visuals.length===1&&markers.length===0&&!assets.length){const label=document.createElement('p');label.className='note';label.textContent='Visual from this message (position not verified)';out.append(label,im);}else {visualStats.embedded--;fidelity.unpositionedVisuals++;omitted=true;}}}else{omitted=true;out.append(document.createTextNode('[Diagram or chart unavailable]'));}}
    }
    return out;

@@ -55,13 +55,37 @@ async function acquireConversation(expectedId, includeImages=true) {
     }
     pending+=t.slice(cursor);flush();
    }
+   // Newer "generative UI" answers keep a JSX-like layout source in parts[0], a plain-markdown
+   // equivalent in metadata.model_dil_v2.fallbackMarkdown, and the pictures (AsyncImage widgets) only in
+   // appData.opGenui.componentResults. content_references has no image_group for them. The fallback marks
+   // each picture's position with an image_group{"query":[...]} token, so rebuild segments from it.
+   const dil=meta.model_dil_v2,dilFallback=publicMessage&&role==='assistant'&&typeof dil?.fallbackMarkdown==='string'?dil.fallbackMarkdown:'';
+   const dilImages=[];
+   if(dilFallback){const cr=dil?.appData?.opGenui?.componentResults;if(cr&&typeof cr==='object')for(const v of Object.values(cr)){if(v?.componentName!=='AsyncImage'||!Array.isArray(v.state?.images))continue;for(const im of v.state.images){const urls=[...new Set([im?.content_url,im?.thumbnail_url,im?.original_content_url].map(imageUrl).filter(Boolean))];if(urls.length)dilImages.push({alt:typeof im.title==='string'?im.title.slice(0,160):'',query:typeof im.image_search_query==='string'?im.image_search_query:'',urls,used:false});}}}
+   const groupRe=/[\uE200-\uE2FF]?image_group[\uE200-\uE2FF]?(\{[^\n]*?\})[\uE200-\uE2FF]?(?=\s|$)/g;
+   const useDil=dilImages.length>0&&/image_group/.test(dilFallback);
+   const unescapeMd=t=>t.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g).map((c,i)=>i%2?c:c.replace(/\\([\\`*_{}\[\]()#+\-.!|:<>~])/g,'$1').replace(/&#124;/g,'|').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&')).join('');
+   function dilSegments(t){
+    const text=x=>{x=unescapeMd(x);if(x.trim())segments.push({text:x,fromFallback:true});};
+    let pos=0;
+    for(const hit of t.matchAll(groupRe)){
+     let obj=null;try{obj=JSON.parse(hit[1]);}catch{}
+     const queries=Array.isArray(obj?.query)?obj.query:[''];const picked=[];
+     for(const q of queries){const im=dilImages.find(x=>!x.used&&q&&x.query===q)||dilImages.find(x=>!x.used);if(im){im.used=true;picked.push(im);}}
+     if(!picked.length)continue;
+     text(t.slice(pos,hit.index));pos=hit.index+hit[0].length;
+     if(includeImages)for(const im of picked){addImage(im.urls[0],im.urls.slice(1));const last=segments[segments.length-1];if(last?.image!=null&&assets[last.image]){assets[last.image].thumb=true;assets[last.image].alt=im.alt;}}
+    }
+    text(t.slice(pos));
+   }
    let partOffset=0;
    if(Array.isArray(parts))for(const part of parts){
     if(part?.content_type==='image_asset_pointer'||part?.type==='image_asset_pointer'){
      if(publicMessage||['assistant','tool'].includes(role))addImage(part.asset_pointer||part.file_id||part.id||part.url,[part.url,part.download_url,...(Array.isArray(part.safe_urls)?part.safe_urls:[])]);
-    }else if(publicMessage&&typeof part==='string'){textPart(part,partOffset);partOffset+=part.length+2;}
+    }else if(publicMessage&&typeof part==='string'){if(!useDil)textPart(part,partOffset);partOffset+=part.length+2;}
     else if(publicMessage&&part&&typeof part.text==='string'&&part.content_type!=='thoughts'){textPart(part.text,partOffset);partOffset+=part.text.length+2;}
    }else if(publicMessage&&typeof content.text==='string')textPart(content.text);
+   if(useDil)dilSegments(dilFallback);
    if(publicMessage)for(const attachment of Array.isArray(meta.attachments)?meta.attachments:[]){if(/^image\//i.test(attachment?.mime_type||attachment?.mimeType||'')||/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(attachment?.name||''))addImage(attachment.id||attachment.file_id||attachment.asset_pointer||attachment.url,[attachment.url,attachment.download_url]);}
    if(publicMessage&&includeImages)for(const ref of refImages)if(!positioned.has(ref)){
     // Do not append an unanchored image group to the end of the answer.
@@ -76,7 +100,7 @@ async function acquireConversation(expectedId, includeImages=true) {
    if(!text.trim()&&!assets.length&&!fallback){report.empty++;continue;}
    if(fallback)report.fallbackAvailable++;
    report.imageReferences+=assets.length+inlineAssets.length;
-   messages.push({id:m.id||node.id,role:publicMessage?role:'assistant',text,segments,assets,inlineAssets,...(fallback?{fallbackText:fallback}:{})});
+   messages.push({id:m.id||node.id,role:publicMessage?role:'assistant',text,segments,assets,inlineAssets,...(fallback?{fallbackText:unescapeMd(fallback)}:{})});
   }
   if(!messages.length||!messages.some(m=>m.role==='user'))return null;
   const ids=new Set([...seen].flatMap(k=>[k,map[k]?.message?.id]).filter(Boolean));
