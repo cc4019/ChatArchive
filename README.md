@@ -4,7 +4,7 @@ Export your ChatGPT conversations to clean PDFs, with images and math. Runs loca
 
 ChatArchive is a Chrome extension (Manifest V3, version 3.3.0). It saves the conversation you have open as a PDF, a standalone HTML file, or Markdown. Images, generated picture groups, charts, citations, LaTeX, and layout diagrams are included when the page can provide them. The file is built in your browser. There is no account, no tracking, and no conversion service.
 
-This guide matches the extension in this repository. A short [中文说明](#中文说明) covers installation and everyday use. The privacy policy is in [PRIVACY.md](PRIVACY.md).
+This guide matches the extension in this repository. The privacy policy is in [PRIVACY.md](PRIVACY.md).
 
 ## Features
 
@@ -178,38 +178,3 @@ MathJax is bundled under its own license. See [vendor/MATHJAX-LICENSE.txt](vendo
 ## Disclaimer
 
 ChatArchive is not affiliated with OpenAI. ChatGPT is a trademark of OpenAI.
-
-## 中文说明
-
-ChatArchive 是一个在本地运行的 Chrome 扩展（当前版本 3.3.0）。它把你打开的 ChatGPT 对话导出成排版清晰的 PDF，可以包含图片和数学公式，也可以导出为离线 HTML 或 Markdown。文件在浏览器里生成，不会上传到作者或任何转换服务。
-
-### 安装
-
-1. 在 GitHub 仓库页面点击 **Code** → **Download ZIP** 并解压，或执行 `git clone https://github.com/cc4019/ChatArchive.git`。
-2. 在 Chrome 地址栏打开 `chrome://extensions`。
-3. 打开右上角的**开发者模式**。
-4. 点击**加载已解压的扩展程序**，选中里面有 `manifest.json` 的那个文件夹。不要选它的上一级目录。
-5. 点击工具栏的拼图图标，把 **ChatArchive** 固定到工具栏。
-6. 以后更新时，重新拉取或重新下载，然后在扩展卡片上点击刷新图标，并刷新 ChatGPT 页面。
-7. Chrome 网上应用店版本即将提供。
-
-如果 Chrome 询问是否允许访问网站，请允许当前的 ChatGPT 标签页。扩展另外声明的图片站点只在你点击导出时用来下载对话里的图片。
-
-### 使用
-
-1. 在 chatgpt.com 打开一段已保存的对话（地址类似 `chatgpt.com/c/…`）。较长的对话请先从头滚到尾，等图片、图表和版式框图都显示出来。扩展不会替你滚动页面。
-2. 点击工具栏上的 ChatArchive 图标。
-3. 按需要选择选项，然后点击 **Export conversation**。
-4. 浏览器会打开导出页面并自动处理。直接下载的 PDF、HTML 和 Markdown 会保存到下载文件夹。导出完成后可以打开文件、另存一份离线 HTML，或返回对话。若选择的是 **PDF · Print preview**，请用 Ctrl+P 或 Cmd+P，选择**存储为 PDF**，并在保存前不要关闭预览页。
-
-弹窗里的选项：
-
-- **导出格式：** 直接下载 PDF（整页是图像，文字不能选取）、打印预览、离线 HTML、Markdown。
-- **字号：** 8、9、10（默认）、11、12、14 pt。
-- **范围：** 完整对话（不滚动）、仅已加载的消息、当前页面主要内容（不区分说话人）、最新一条回答。
-- **Include my questions：** 默认包含你的提问。取消勾选后只保留助手的回答。
-- **Include images and static diagrams：** 默认包含图片和静态图表。
-
-导出期间请保持对话标签页开着。找不到消息时，刷新页面并确认已经登录。图片缺失时，先等它们在页面上显示出来再导出。带很多示意图的 PDF 大约会到 10 MB，因为这些框图是图片。更新扩展后记得在 `chrome://extensions` 里点一次刷新。
-
-更完整的说明、权限和限制见上面的英文章节，以及 [PRIVACY.md](PRIVACY.md)。
