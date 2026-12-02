@@ -1,4 +1,4 @@
-# ChatArchive 3.2.0 — PDF export with working images
+# ChatArchive 3.3.0 — PDF export with working images
 
 A local-first Chrome extension for saving ChatGPT conversations as PDF, standalone HTML or Markdown.
 
@@ -6,6 +6,17 @@ A local-first Chrome extension for saving ChatGPT conversations as PDF, standalo
 Unzip the release. Open `chrome://extensions`, remove or disable the previous ChatArchive version, enable Developer mode, and choose **Load unpacked** for the extracted folder. Refresh ChatGPT. Open the extension and select your export format.
 
 ## Changelog
+
+### 3.3.0 — display math and "generative UI" diagrams
+Tested on a long ChatGPT answer set containing display equations, a 4-step flow diagram, a layered-architecture diagram with nested boxes, generated SVG illustrations, an interactive simulator card, tables and a 20k-character pasted transcript. 26 pages, 18/18 visuals, all equations typeset.
+- **Root cause 1 (display math exported as raw `\[ \begin{aligned} … \end{aligned} \]`):** the 3.2.0 un-escaping of the fallback markdown also stripped the backslashes inside math (`\[`, `\(`, `\\`), so the renderer no longer recognised the equations. Un-escaping now protects code fences and math and only touches punctuation escapes (`\~ \. \! \| \: \< \> \+ \# \-`, `&#124;` …). Display math is typeset by the bundled MathJax.
+- **Root cause 2 (architecture diagram flattened to a vertical list):** these answers are ChatGPT "generative UI" layouts (`box`/`grid`/`row`/`card`/`svg`). The only text form that exists is the *fallback markdown*, which drops all boxes, columns, arrows, colours and icons. The export now keeps the real text from the layout source for plain parts (titles, text, captions, tables, lists) and, for each layout block (box / grid / row / card / svg), renders the **on-screen DOM block itself** to an image locally (clone → inline computed styles → SVG foreignObject → canvas; no network, no screen capture). Dark-theme pages are converted to a light palette (dark fills inverted, light text darkened, saturated accent colours kept, SVG illustrations that bake in light text colours recoloured). Blocks are matched to the source by order and count; if the counts do not match, the 3.2.0 fallback-markdown path is used instead.
+- Pictures that sit inside a rendered block are taken from the block (and counted separately), not placed twice.
+- Simple tags in layout source (`text`, `title`, `caption`, `divider`, `spacer`, `badge`, `icon`) become plain markdown/text.
+- Interactive widgets (e.g. a simulator card with radio buttons) are exported as a static snapshot of their current state.
+- No new permissions; `manifest.json` only changes the version.
+
+Known gaps: the layout block must be rendered in the page at export time (open the conversation first; the extension does not scroll); blocks are images, so their text is not selectable and files with many large diagrams are bigger (about 10 MB for 18 visuals); interactive widgets and maps are static; very exotic CSS (backdrop filters, masks) may render slightly differently.
 
 ### 3.2.0 — image export fixed for ChatGPT's new "generative UI" answers
 Tested against a real conversation (web-search answer with 5 inline pictures, 2 generated SVG charts, tables, citations and an interactive map): 5/5 pictures and 2/2 charts now appear in the PDF at the right places (before: 2 of 16 "detected", the rest shown as "[Image unavailable]" or as citation favicons).

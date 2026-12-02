@@ -101,7 +101,7 @@ globalThis.chatArchiveExport = async function(options) {
   for(let i=0;i<roots.length;i++) for(const e of roots[i].querySelectorAll('*')) if(e.shadowRoot) roots.push(e.shadowRoot);
   const deepAll=selector=>roots.flatMap(r=>[...r.querySelectorAll(selector)]);
   const describe=e=>({tag:e.localName,attrs:[...e.attributes].map(a=>a.name),role:e.getAttribute('role'),testid:e.getAttribute('data-testid')?.replace(/[^a-zA-Z_-]/g,'#'),classes:[...e.classList].filter(x=>/^(markdown|prose|message|turn|conversation|chat|group|flex|overflow|whitespace)/i.test(x)).slice(0,8),paragraphs:counts.get(e)||0});
-  const structuralReport=()=>JSON.stringify({version:'3.2.0',routeKind:location.pathname.includes('/c/')?'conversation':'other',markerCounts:Object.fromEntries(['data-turn-key','data-turn-transcript','data-conversation-role','data-local-conversation-final-assistant','data-chatgpt-selection-message-id','data-message-author-role','data-content-search-unit-key'].map(a=>[a,document.querySelectorAll('['+a+']').length])),mainCount:mains.length,shadowRoots:roots.length-1,selected:describe(root),proseCount:prose.length,paths:prose.slice(0,12).map(e=>{const path=[];for(let n=e;n&&n!==document.body&&path.length<9;n=n.parentElement)path.push(describe(n));return path;}),candidates:ranked.slice(0,12).map(([e])=>describe(e))});
+  const structuralReport=()=>JSON.stringify({version:'3.3.0',routeKind:location.pathname.includes('/c/')?'conversation':'other',markerCounts:Object.fromEntries(['data-turn-key','data-turn-transcript','data-conversation-role','data-local-conversation-final-assistant','data-chatgpt-selection-message-id','data-message-author-role','data-content-search-unit-key'].map(a=>[a,document.querySelectorAll('['+a+']').length])),mainCount:mains.length,shadowRoots:roots.length-1,selected:describe(root),proseCount:prose.length,paths:prose.slice(0,12).map(e=>{const path=[];for(let n=e;n&&n!==document.body&&path.length<9;n=n.parentElement)path.push(describe(n));return path;}),candidates:ranked.slice(0,12).map(([e])=>describe(e))});
   if(options.format==='diagnostic')return {ok:true,diagnostic:structuralReport()};
   const roleOf=n=>{
    if(n===root && options.scope==='page')return 'page';
@@ -204,6 +204,12 @@ globalThis.chatArchiveExport = async function(options) {
     // Do not swallow subsequent prose if the block is malformed or incomplete.
     if(end<0){if(/^\s*<(?:card|box|row|col|grid|flow|svg|carousel|AppBlock|Chart|AsyncImageGroup|AsyncImage)\b/i.test(line)){blocks++;kept.push('[Rendered content unavailable in offline export]');}else if(!/^\s*<[^>]+>\s*$/.test(line)){kept.push(line);}continue;}
     const tail=lines[end].match(new RegExp('</'+tag+'\\s*>\\s*(.+)$','i'))?.[1];
+    if(/^(?:text|title|caption|divider|spacer|icon|badge)$/i.test(tag)){
+     // Plain typographic tags carry their text; they are not diagrams.
+     const inner=lines.slice(i,end+1).join('\n').replace(/<[^<>]*>/g,'').replace(/\{[#/:][^}]*\}/g,'').trim();
+     if(/^divider$/i.test(tag))kept.push('---');else if(inner&&!/^(?:icon|badge|spacer)$/i.test(tag))kept.push(/^title$/i.test(tag)?'**'+inner+'**':inner);
+     if(tail&&!/^(?:icon|badge|spacer|divider)$/i.test(tag))kept.push(tail);i=end;continue;
+    }
     blocks++;kept.push('[Rendered content unavailable in offline export]');if(tail)kept.push(tail);i=end;
    }
    return {text:kept.join('\n'),blocks};
@@ -237,6 +243,89 @@ globalThis.chatArchiveExport = async function(options) {
    const bodies=[...new Set(candidates.flatMap(el=>[el,...el.querySelectorAll('[data-response-body],[data-markdown-text-style],.markdown')]))].filter(el=>visible(el)&&coversPlainText(el,plain));
    return bodies.find(el=>el.querySelector('img,svg,canvas,.katex,.katex-display,mjx-container'))||null;
   }
+  // ---- Rendered "generative UI" blocks (boxes, grids, cards, diagrams) -------------------------------
+  // The page renders each top-level layout block as a [data-d-component] element. Those are rasterized
+  // from the live DOM (computed styles inlined into an SVG foreignObject; no external resources).
+  const MARKDOWN_COMPONENTS=new Set(['text','title','table','blockquote','list','code','divider','math','caption','spacer','table-row','table-cell','list-item']);
+  function complexDomBlocks(cands){
+   const roots=[...new Set(cands.flatMap(el=>el.matches?.('[data-dil-response]')?[el]:[...(el.querySelectorAll?.('[data-dil-response]')||[])]))];
+   const root=roots[0];if(!root)return [];
+   return [...root.querySelectorAll('[data-d-component]')].filter(e=>!e.parentElement.closest('[data-d-component]')&&!MARKDOWN_COMPONENTS.has(e.dataset.dComponent)&&!e.querySelector('[data-testid*="map"],canvas'));
+  }
+  const BLOCK_CSS='display position top left right bottom width height min-width min-height max-width max-height margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color border-top-left-radius border-top-right-radius border-bottom-left-radius border-bottom-right-radius background-color color font-family font-size font-weight font-style line-height letter-spacing text-align text-decoration-line text-decoration-color text-transform white-space word-break overflow-wrap flex-direction flex-wrap flex-grow flex-shrink flex-basis align-items align-self align-content justify-content justify-items justify-self gap row-gap column-gap grid-template-columns grid-template-rows grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-flow grid-auto-columns grid-auto-rows box-sizing opacity overflow-x overflow-y vertical-align list-style-type list-style-position box-shadow visibility object-fit aspect-ratio fill stroke stroke-width background-clip background-origin'.split(' ');
+  const SVG_CSS='fill fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin opacity color font-family font-size font-weight font-style text-anchor dominant-baseline letter-spacing visibility display'.split(' ');
+  const parseRgb=v=>{const r=/^rgba?\(\s*(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)(?:\s*[,/]\s*(\d*\.?\d+%?))?\s*\)$/.exec(String(v||'').trim());if(!r)return null;let al=r[4]===undefined?1:r[4].endsWith('%')?parseFloat(r[4])/100:parseFloat(r[4]);return {r:+r[1],g:+r[2],b:+r[3],a:al};};
+  const lumOf=c=>(0.2126*c.r+0.7152*c.g+0.0722*c.b)/255;
+  const isNeutral=c=>Math.max(c.r,c.g,c.b)-Math.min(c.r,c.g,c.b)<26;
+  // Dark-theme colour -> light-theme counterpart (hue kept). Backgrounds flip lightness; saturated text
+  // colours are only darkened so that e.g. green/red status labels stay readable on white.
+  const toHsl=c=>{const r=c.r/255,g=c.g/255,b=c.b/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0,s=0,l=(mx+mn)/2;if(d){s=d/(1-Math.abs(2*l-1));h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;if(h<0)h+=360;}return {h,s,l};};
+  const fromHsl=(h,s,l,a)=>{const q=(1-Math.abs(2*l-1))*s,x=q*(1-Math.abs((h/60)%2-1)),m=l-q/2;const [R,G,B]=h<60?[q,x,0]:h<120?[x,q,0]:h<180?[0,q,x]:h<240?[0,x,q]:h<300?[x,0,q]:[q,0,x];return `rgba(${Math.round((R+m)*255)},${Math.round((G+m)*255)},${Math.round((B+m)*255)},${a})`;};
+  const invertRgb=(c,text)=>{const {h,s,l}=toHsl(c);if(text&&s>.35)return fromHsl(h,s,Math.min(l,.36),c.a);return fromHsl(h,s*.9,1-l,c.a);};
+  async function rasterizeBlock(el,m,used){
+   try{
+    const rect=el.getBoundingClientRect(),w=Math.ceil(rect.width),h=Math.ceil(rect.height);
+    if(w<20||h<10||w>2400||h>8000)return null;
+    const clone=el.cloneNode(true),origs=[el,...el.querySelectorAll('*')],copies=[clone,...clone.querySelectorAll('*')];
+    if(origs.length!==copies.length||origs.length>6000)return null;
+    const drop=new Set(['script','style','link','iframe','object','embed','video','audio','canvas','foreignobject','noscript']);
+    const assetFor=src=>(m.assets||[]).find(a=>validData(a.data)&&(a.matchKeys||[]).includes(src));
+    // Effective opaque background behind a node, to convert a dark page theme to ink-friendly light colours.
+    const bgCache=new Map();
+    const effBg=n=>{if(!n)return {r:255,g:255,b:255,a:1};if(bgCache.has(n))return bgCache.get(n);let c=parseRgb(getComputedStyle(n).backgroundColor);const r=c&&c.a>=.9?c:effBg(n.parentElement);bgCache.set(n,r);return r;};
+    const pageBg=effBg(el.parentElement),darkPage=lumOf(pageBg)<.4&&isNeutral(pageBg);
+    const COLOR_PROPS=new Set(['color','fill','stroke','text-decoration-color','border-top-color','border-right-color','border-bottom-color','border-left-color']);
+    const leaf=o=>!o.firstElementChild&&!(o.textContent||'').trim();
+    for(let i=0;i<origs.length;i++){
+     const o=origs[i],c=copies[i],tag=c.localName.toLowerCase();
+     if(drop.has(tag)){c.remove();continue;}
+     const inSvg=!!o.closest('svg')&&tag!=='svg';
+     const cs=getComputedStyle(o);let css='';
+     const sized=i===0||tag==='svg'||tag==='img'||leaf(o);
+     const bgHere=effBg(o);
+     for(const p of inSvg?SVG_CSS:BLOCK_CSS){
+      let v=cs.getPropertyValue(p);if(!v||/url\(/i.test(v))continue;
+      if(/^(?:height|min-height|min-width)$/.test(p)&&!(sized&&i!==0))continue;
+      if(p==='width'&&!sized)continue;
+      if(p==='height'&&i===0)continue;
+      if(darkPage){
+       if(p==='box-shadow'){continue;}
+       if(p==='background-color'){const k=parseRgb(v);if(k&&k.a>0&&lumOf(k)<.45)v=invertRgb(k);}
+       else if(COLOR_PROPS.has(p)){const k=parseRgb(v);if(k&&lumOf(bgHere)<.45)v=invertRgb(k,true);}
+      }
+      css+=p+':'+v+';';
+     }
+     for(const a of [...c.attributes]){if(/^(on|data-|aria-)/i.test(a.name)||['class','role','tabindex','href','xlink:href','srcset','loading','style','contenteditable'].includes(a.name))c.removeAttribute(a.name);}
+     c.setAttribute('style',css);
+     if(tag==='img'){
+      const src=o.currentSrc||o.src||'';let data=null;
+      if(/^data:image\//i.test(src))data=src;
+      else{try{if(o.complete&&o.naturalWidth){const cv=document.createElement('canvas');cv.width=o.naturalWidth;cv.height=o.naturalHeight;cv.getContext('2d').drawImage(o,0,0);data=cv.toDataURL('image/jpeg',.92);}}catch{}}
+      if(!data){const a=assetFor(src);if(a)data=a.data;}
+      if(data&&darkPage&&/^data:image\/svg\+xml/i.test(data)){try{const comma=data.indexOf(',');const head=data.slice(0,comma+1);let body=data.slice(comma+1);const b64=/;base64/i.test(head);body=b64?atob(body):decodeURIComponent(body);body=body.replace(/(color\s*:\s*)(rgba?\([^)]*\))/gi,(all,pre,col)=>{const k=parseRgb(col);return k&&lumOf(k)>.55?pre+invertRgb(k,true):all;});data=head.replace(/;base64/i,'')+encodeURIComponent(body);}catch{}}
+      const content=!/google\.com\/s2\/favicons|\/favicon\b/i.test(src)&&(o.naturalWidth>=48||o.getBoundingClientRect().width>=48);
+      const blockImg=fidelity.imagesInBlocks||(fidelity.imagesInBlocks={detected:0,embedded:0});if(content&&options.images)blockImg.detected++;
+      if(data&&(options.images||!content)){c.setAttribute('src',data);if(content)blockImg.embedded++;used.add(o);}
+      else{used.add(o);c.removeAttribute('src');c.setAttribute('alt','');c.style.visibility='hidden';if(content&&options.images)failImage('image inside rendered block unavailable');}
+     }
+    }
+    clone.style.margin='0';clone.style.width=w+'px';
+    const bg=darkPage?'#ffffff':`rgb(${pageBg.r},${pageBg.g},${pageBg.b})`;
+    const H=Math.ceil(h*1.35)+40; // slack: fallback fonts can wrap differently; trimmed below
+    const wrap=document.createElement('div');wrap.style.cssText=`width:${w}px;background:${bg};font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;`;wrap.append(clone);
+    const S=Math.min(2.5,2400/w),xml=new XMLSerializer().serializeToString(wrap);
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w*S)}" height="${Math.round(H*S)}" viewBox="0 0 ${w} ${H}"><foreignObject x="0" y="0" width="${w}" height="${H}">${xml}</foreignObject></svg>`;
+    if(svg.length>24000000)return null;
+    const im=new Image();im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);await im.decode();
+    const cv=document.createElement('canvas');cv.width=Math.round(w*S);cv.height=Math.round(H*S);const cx=cv.getContext('2d',{willReadFrequently:true});cx.fillStyle=bg;cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(im,0,0,cv.width,cv.height);
+    // Trim the empty slack below the content.
+    const probe=cx.getImageData(0,0,cv.width,cv.height).data,bgc=probe.slice(0,3);let last=cv.height-1;
+    rows:for(;last>0;last--){for(let x=0;x<cv.width;x+=2){const k=(last*cv.width+x)*4;if(Math.abs(probe[k]-bgc[0])+Math.abs(probe[k+1]-bgc[1])+Math.abs(probe[k+2]-bgc[2])>24)break rows;}}
+    const outH=Math.min(cv.height,last+Math.round(8*S));
+    const out2=document.createElement('canvas');out2.width=cv.width;out2.height=Math.max(8,outH);out2.getContext('2d').drawImage(cv,0,0);
+    return reserve(out2.toDataURL('image/png'));
+   }catch(e){failImage('rendered block failed');return null;}
+  }
   // Find the top-level block of the rebuilt message that holds the first visible text after a DOM element.
   function nextTextTarget(el,fragment){
    const scope=el.closest('[data-response-body],[data-dil-response],[data-chatgpt-assistant-response]')||document.body;let anchor='';
@@ -248,15 +337,33 @@ globalThis.chatArchiveExport = async function(options) {
    const out=document.createDocumentFragment();const candidates=domById.get(m.id)||[];
    let cleaned=(m.segments?.length?m.segments:[{text:m.text||''}]).map(seg=>typeof seg.text==='string'&&m.role==='assistant'?{...seg,...removeDisplaySource(seg.text)}:seg);
    let blockCount=cleaned.reduce((n,x)=>n+(x.blocks||0),0);
+   let domPlan=false;
+   {const srcList=m.sourceSegments||m.segments;
+    if(m.role==='assistant'&&candidates.length&&srcList?.length){
+     const srcCleaned=srcList.map(seg=>typeof seg.text==='string'?{...seg,...removeDisplaySource(seg.text)}:seg);
+     const srcBlocks=srcCleaned.reduce((n,x)=>n+(x.blocks||0),0);
+     const found=srcBlocks?complexDomBlocks(candidates):[];
+     if(srcBlocks&&found.length===srcBlocks){
+      // Replace each placeholder, in order, with the block as rendered on screen.
+      let k=0;const expanded=[];
+      for(const seg of srcCleaned){
+       if(typeof seg.text!=='string'){expanded.push(seg);continue;}
+       let pending=[];
+       for(const line of seg.text.split('\n')){if(line.trim()==='[Rendered content unavailable in offline export]'&&k<found.length){if(pending.length)expanded.push({text:pending.join('\n')});pending=[];expanded.push({domBlock:found[k++]});}else pending.push(line);}
+       if(pending.length)expanded.push({text:pending.join('\n')});
+      }
+      cleaned=expanded;blockCount=0;domPlan=true;fidelity.renderedBlocks=(fidelity.renderedBlocks||0)+found.length;
+     }
+    }}
    if(options.images&&!(m.assets||[]).length&&!m.inlineAssets?.length){const body=matchingBody(m,candidates,cleaned.map(x=>x.text||'').join('\n'));if(body){const rendered=await clean(body);if(rendered?.querySelector?.('img,[data-archive-math]')||rendered?.matches?.('img,[data-archive-math]')){fidelity.renderedMessages++;return rendered;}}}
-   if(m.role==='assistant'&&m.fallbackText&&(blockCount||!cleaned.some(x=>x.text?.trim()))){const alternative=removeDisplaySource(m.fallbackText);if(alternative.text.trim()&&!alternative.blocks){const original=cleaned.map(x=>x.text||'').join('\n');const fallback=alternative.text;const anchors=original.split(/\r?\n/).filter(l=>!l.includes('[Rendered content unavailable')&&normalizedText(l).length>=12);const covered=anchors.filter(l=>normalizedText(fallback).includes(normalizedText(l))).length; if(!anchors.length||covered>=anchors.length*.7){cleaned=[{text:fallback,fromFallback:true},...cleaned.filter(x=>x.image!=null&&!(m.assets?.[x.image]?.file&&fallback.includes(m.assets[x.image].file)))];fidelity.fallbackMessages++;if(blockCount){fidelity.unavailableBlocks+=blockCount;omitted=true;}blockCount=0;} }}
+   if(!domPlan&&m.role==='assistant'&&m.fallbackText&&(blockCount||!cleaned.some(x=>x.text?.trim()))){const alternative=removeDisplaySource(m.fallbackText);if(alternative.text.trim()&&!alternative.blocks){const original=cleaned.map(x=>x.text||'').join('\n');const fallback=alternative.text;const anchors=original.split(/\r?\n/).filter(l=>!l.includes('[Rendered content unavailable')&&normalizedText(l).length>=12);const covered=anchors.filter(l=>normalizedText(fallback).includes(normalizedText(l))).length; if(!anchors.length||covered>=anchors.length*.7){cleaned=[{text:fallback,fromFallback:true},...cleaned.filter(x=>x.image!=null&&!(m.assets?.[x.image]?.file&&fallback.includes(m.assets[x.image].file)))];fidelity.fallbackMessages++;if(blockCount){fidelity.unavailableBlocks+=blockCount;omitted=true;}blockCount=0;} }}
    if(blockCount){fidelity.unavailableBlocks+=blockCount;omitted=true;}
    const pictures=[...new Set(candidates.flatMap(el=>[...el.querySelectorAll('img')]))].filter(im=>!im.closest('nav,aside,footer,[aria-hidden="true"]')&&!/^(avatar|icon|profile picture|logo)$/i.test(im.alt||'')&&!/\/\/(?:www\.)?google\.com\/s2\/favicons|\/favicon\b/i.test(im.currentSrc||im.src||'')&&(!im.complete||im.naturalWidth>=32||im.getBoundingClientRect().width>=32));
    const used=new Set();const assets=m.assets||[];fidelity.domImageCandidates+=pictures.length;fidelity.structuredImageRefs+=assets.length;
    const inlineImages=new Map();
    if(options.images){for(const seg of cleaned){if(typeof seg.text!=='string')continue;let code=false;for(const line of seg.text.split(/\r?\n/)){if(/^\s*```/.test(line)){code=!code;continue;}if(code)continue;for(const hit of line.matchAll(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g)){const ref=hit[2];if(inlineImages.has(ref))continue;const original=m.inlineAssets?.find(a=>a.reference===ref);if(validData(original?.data)){inlineImages.set(ref,original.data);continue;}let im=null;try{const href=new URL(ref,location.href).href;im=pictures.find(x=>!used.has(x)&&[x.currentSrc,x.src].includes(href));}catch{}if(im){used.add(im);inlineImages.set(ref,await captureImage(im));}else inlineImages.set(ref,await fetchImage(ref));}}}}
    const segments=cleaned;
-   for(const seg of segments){if(typeof seg.text==='string'){out.append(seg.fromFallback?await renderFallbackMarkdown(seg.text,inlineImages):renderMarkdown(seg.text,inlineImages));continue;}if(!options.images)continue;
+   for(const seg of segments){if(seg.domBlock){visualStats.detected++;const data=await rasterizeBlock(seg.domBlock,m,used);if(data){visualStats.embedded++;out.append(makeImage(data,'Rendered block','visual'));}else{omitted=true;out.append(document.createTextNode('[Rendered block unavailable]'));}continue;}if(typeof seg.text==='string'){out.append(seg.fromFallback?await renderFallbackMarkdown(seg.text,inlineImages):renderMarkdown(seg.text,inlineImages));continue;}if(!options.images)continue;
     const asset=assets[seg.image];if(!asset)continue;imageStats.detected++;
     let data=validData(asset.data)?asset.data:null;
     const match=pictures.find(im=>!used.has(im)&&[im.currentSrc,im.src,im.getAttribute('data-file-id')].some(v=>{if(!v)return false;if(asset.file&&(v.includes(asset.file)||(normalizedId(asset.file)&&normalizedId(v)===normalizedId(asset.file))))return true;try{const u=new URL(v,location.href);return asset.matchKeys?.includes(u.href);}catch{return false;}}));
@@ -286,7 +393,7 @@ globalThis.chatArchiveExport = async function(options) {
      const note=document.createElement('p');note.className='note';note.textContent='[Interactive map not included in the export]';omitted=true;fidelity.interactiveOmitted=(fidelity.interactiveOmitted||0)+1;
      const target=nextTextTarget(map,out);if(target)out.insertBefore(note,target);else out.append(note);
     }
-    const visuals=[...new Set(candidates.flatMap(el=>[...el.querySelectorAll('svg,canvas')]))].filter(n=>isStaticVisual(n)&&!n.closest('[data-testid="businesses-map-widget"],[data-testid="chatgpt-map-canvas"]'));
+    const visuals=[...new Set(candidates.flatMap(el=>[...el.querySelectorAll('svg,canvas')]))].filter(n=>isStaticVisual(n)&&!cleaned.some(x=>x.domBlock?.contains(n))&&!n.closest('[data-testid="businesses-map-widget"],[data-testid="chatgpt-map-canvas"]'));
     for(const visual of visuals){if(visuals.some(parent=>parent!==visual&&parent.contains(visual)))continue;visualStats.detected++;const data=await captureVisual(visual);if(data){visualStats.embedded++;const im=makeImage(data,'Static diagram or chart','visual');const markers=[...out.querySelectorAll('p')].filter(p=>p.textContent.trim()==='[Rendered content unavailable in offline export]');if(visuals.length===1&&markers.length===1){markers[0].replaceWith(im);fidelity.unavailableBlocks=Math.max(0,fidelity.unavailableBlocks-1);}else{if(visuals.length===1&&markers.length===0&&!assets.length){const label=document.createElement('p');label.className='note';label.textContent='Visual from this message (position not verified)';out.append(label,im);}else {visualStats.embedded--;fidelity.unpositionedVisuals++;omitted=true;}}}else{omitted=true;out.append(document.createTextNode('[Diagram or chart unavailable]'));}}
    }
    return out;
